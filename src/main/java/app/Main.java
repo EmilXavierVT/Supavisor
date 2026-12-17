@@ -22,6 +22,14 @@ public class Main {
                 .route(routes.getRoutes())
                 .start(port);
 
+        if (app.services.push.WebPushTransport.configured()) {
+            try {
+                var pushJob = new app.services.push.PushDeliveryJob(entityManagerFactory, new app.services.push.WebPushTransport());
+                pushJob.start();
+                Runtime.getRuntime().addShutdownHook(new Thread(pushJob::close));
+            } catch (Exception e) { throw new IllegalStateException("Invalid Web Push configuration"); }
+        }
+
         AssignmentAutoAcceptanceJob autoAcceptanceJob = new AssignmentAutoAcceptanceJob(
                 new AssignmentAutoAcceptanceService(entityManagerFactory)
         );

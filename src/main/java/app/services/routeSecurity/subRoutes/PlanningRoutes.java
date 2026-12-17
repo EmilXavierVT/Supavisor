@@ -11,12 +11,27 @@ import jakarta.persistence.EntityManagerFactory;
 import static io.javalin.apibuilder.ApiBuilder.*;
 
 public class PlanningRoutes {
+    private final EntityManagerFactory emf;
     private final VenueService venues;
     private final StaffRequestService requests;
     private final app.services.entityServices.ShiftNotificationService notifications;
-    public PlanningRoutes(EntityManagerFactory emf) { venues = new VenueService(emf); requests = new StaffRequestService(emf); notifications = new app.services.entityServices.ShiftNotificationService(emf); }
+    public PlanningRoutes(EntityManagerFactory emf) { this.emf = emf; venues = new VenueService(emf); requests = new StaffRequestService(emf); notifications = new app.services.entityServices.ShiftNotificationService(emf); }
     public EndpointGroup getRoutes() {
         return () -> {
+            var subscriptions = new app.services.push.PushSubscriptions(emf);
+            path("/push", () -> {
+                get("/config", ctx -> ctx.json(java.util.Map.of("enabled", app.services.push.WebPushTransport.configured(), "publicKey", app.services.push.WebPushTransport.publicKey())), Role.ADMIN, Role.USER, Role.EMPLOYEE);
+                post("/subscription", ctx -> {
+                    var user = caller(ctx);
+                    subscriptions.save(ctx.bodyValidator(app.services.push.PushSubscriptions.Input.class).get(), user.getTenantId(), user.getId());
+                    ctx.status(204);
+                }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
+                delete("/subscription", ctx -> {
+                    var user = caller(ctx);
+                    subscriptions.remove(ctx.bodyValidator(app.services.push.PushSubscriptions.Endpoint.class).get().endpoint(), user.getTenantId(), user.getId());
+                    ctx.status(204);
+                }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
+            });
             path("/notification", () -> {
                 get("/", ctx -> { var user = caller(ctx); ctx.json(notifications.list(user.getTenantId(), user.getId())); }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
                 put("/read-all", ctx -> {

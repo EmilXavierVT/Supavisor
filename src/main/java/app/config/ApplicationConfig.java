@@ -150,7 +150,8 @@ public class ApplicationConfig {
         config.http.defaultContentType = "application/json";
         config.router.contextPath = "/api";
 
-        config.bundledPlugins.enableDevLogging();
+        // Browser push endpoints and encryption keys must not be written to production request logs.
+        if (!HibernateConfig.isDeployed(System.getenv())) config.bundledPlugins.enableDevLogging();
 //        config.bundledPlugins.enableRouteOverview("/routes", Role.ANYONE);
 
 //        config.staticFiles.add(files -> {

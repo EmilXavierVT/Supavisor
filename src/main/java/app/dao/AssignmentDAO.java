@@ -67,6 +67,7 @@ public class AssignmentDAO {
             EntityTransaction tx = em.getTransaction();
             tx.begin();
             em.persist(assignment);
+            app.services.entityServices.ShiftNotificationService.record(em, assignment, assignment.getAssignedEmployeeId(), "You are now responsible for this assignment.");
             if (stateHistory != null) {
                 stateHistory.setAssignmentId(assignment.getId());
                 em.persist(stateHistory);

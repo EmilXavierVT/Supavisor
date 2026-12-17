@@ -10,6 +10,8 @@ final class EntityRegistry {
     static void registerEntities(Configuration configuration) {
         configuration.addAnnotatedClass(User.class);
         configuration.addAnnotatedClass(ShiftNotification.class);
+        configuration.addAnnotatedClass(BrowserPushSubscription.class);
+        configuration.addAnnotatedClass(PushDelivery.class);
         configuration.addAnnotatedClass(Venue.class);
         configuration.addAnnotatedClass(StaffRequest.class);
         configuration.addAnnotatedClass(Tenant.class);

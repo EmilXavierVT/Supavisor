@@ -37,7 +37,10 @@ public class ShiftNotificationService {
         if (!before.products().equals(after.products()) || !before.resources().equals(after.resources())) changes.add("resources");
         String message = "Shift updated: " + String.join(", ", changes) + ".";
         if (after.start() != null) message += " Starts " + after.start().format(DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm", Locale.ENGLISH)) + ".";
-        for (Long userId : recipients) record(em, updated, userId, message);
+        for (Long userId : recipients) {
+            boolean newlyResponsible = userId.equals(after.responsible()) && !Objects.equals(before.responsible(), after.responsible());
+            record(em, updated, userId, newlyResponsible ? "You are now responsible for this assignment. " + message : message);
+        }
     }
     public static void record(EntityManager em, Assignment assignment, Long userId, String message) {
         if (userId == null) return;
@@ -48,6 +51,7 @@ public class ShiftNotificationService {
         notification.setAssignmentId(assignment.getId()); notification.setAssignmentName(assignment.getName());
         notification.setMessage(message); notification.setCreatedAt(Instant.now());
         em.persist(notification);
+        app.services.push.PushSubscriptions.enqueue(em, notification);
     }
     public Inbox list(Long tenantId, Long userId) {
         try (var em = emf.createEntityManager()) {

@@ -1,6 +1,8 @@
 package app.services.routeSecurity.routes;
 
 import app.config.ApplicationConfig;
+import app.services.push.WebPushTransport;
+import app.services.entityServices.ShiftNotificationService;
 import app.support.AddressRegistryStub;
 import app.config.TestEntityManagerFactory;
 import app.dao.UserDAO;
@@ -181,6 +183,8 @@ class PlanningApiIntegrationTest {
             statement.execute(addresses);
             String notifications = java.nio.file.Files.readString(java.nio.file.Path.of("db/2026-12-17_shift_notifications.sql"));
             statement.execute(notifications); statement.execute(notifications);
+            String push = java.nio.file.Files.readString(java.nio.file.Path.of("db/2026-12-17_web_push.sql"));
+            statement.execute(push); statement.execute(push);
         }
     }
 
@@ -238,6 +242,7 @@ class PlanningApiIntegrationTest {
         assertEquals(2, inbox.list(tenant.getId(), responsible.getId()).unreadCount());
         assertEquals(3, inbox.list(tenant.getId(), delegate.getId()).unreadCount());
         assertEquals(1, inbox.list(tenant.getId(), unrelated.getId()).unreadCount());
+        assertTrue(inbox.list(tenant.getId(), unrelated.getId()).items().get(0).getMessage().startsWith("You are now responsible"));
     }
 
     @Test
@@ -264,6 +269,100 @@ class PlanningApiIntegrationTest {
         assertEquals(204, send("PUT", "/api/notification/" + newest + "/read", token, null).statusCode());
         assertEquals(204, send("PUT", "/api/notification/" + newest + "/read", token, null).statusCode());
         assertEquals(0, json(send("GET", "/api/notification/", token, null)).get("unreadCount").asInt());
+    }
+
+
+    private static app.services.push.PushSubscriptions.Input pushInput() throws Exception {
+        WebPushTransport.registerProvider();
+        var generator = java.security.KeyPairGenerator.getInstance("ECDH", "BC");
+        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        var key = (org.bouncycastle.jce.interfaces.ECPublicKey) generator.generateKeyPair().getPublic();
+        var encoder = java.util.Base64.getUrlEncoder().withoutPadding();
+        return new app.services.push.PushSubscriptions.Input("https://fcm.googleapis.com/fcm/send/" + UUID.randomUUID(),
+                new app.services.push.PushSubscriptions.Keys(encoder.encodeToString(nl.martijndwars.webpush.Utils.encode(key)), encoder.encodeToString(new byte[16])));
+    }
+
+    @Test
+    void pushSubscriptionsAreAuthenticatedPrivateAndValidateEndpoints() throws Exception {
+        Tenant tenant = createTenant(); User employee = notificationUser(tenant.getId()); User colleague = notificationUser(tenant.getId());
+        var input = pushInput(); String body = objectMapper.writeValueAsString(input);
+        String token = notificationToken(employee);
+        assertEquals(401, send("POST", "/api/push/subscription", null, body).statusCode());
+        assertEquals(204, send("POST", "/api/push/subscription", token, body).statusCode());
+        assertEquals(204, send("POST", "/api/push/subscription", token, body).statusCode());
+        assertEquals(409, send("POST", "/api/push/subscription", notificationToken(colleague), body).statusCode());
+        assertEquals(409, send("POST", "/api/push/subscription", tokenFor("USER", createTenant().getId()), body).statusCode());
+        for (String endpoint : java.util.List.of("http://localhost/test", "https://127.0.0.1/test", "https://fcm.googleapis.com.evil.test/send/x", "https://fcm.googleapis.com:444/send/x", "https://user@fcm.googleapis.com/send/x")) {
+            var invalid = new app.services.push.PushSubscriptions.Input(endpoint, input.keys());
+            assertEquals(400, send("POST", "/api/push/subscription", token, objectMapper.writeValueAsString(invalid)).statusCode());
+        }
+        assertEquals(400, send("POST", "/api/push/subscription", token, objectMapper.writeValueAsString(new app.services.push.PushSubscriptions.Input(input.endpoint(), new app.services.push.PushSubscriptions.Keys("bad", "bad")))).statusCode());
+        String remove = objectMapper.writeValueAsString(new app.services.push.PushSubscriptions.Endpoint(input.endpoint()));
+        assertEquals(204, send("DELETE", "/api/push/subscription", notificationToken(colleague), remove).statusCode());
+        try (var em = emf.createEntityManager()) {
+            assertEquals(1L, em.createQuery("select count(s) from BrowserPushSubscription s where userId = :id", Long.class).setParameter("id", employee.getId()).getSingleResult());
+        }
+        assertEquals(204, send("DELETE", "/api/push/subscription", token, remove).statusCode());
+    }
+
+    @Test
+    void responsibleCreationAndChangesEnqueueOnlyCommittedNotificationsPerDevice() throws Exception {
+        Tenant tenant = createTenant(); User employee = notificationUser(tenant.getId());
+        var subscriptions = new app.services.push.PushSubscriptions(emf);
+        var first = pushInput(); var second = pushInput();
+        subscriptions.save(first, tenant.getId(), employee.getId()); subscriptions.save(second, tenant.getId(), employee.getId());
+        var assignment = new Assignment(null, "Push shift " + UUID.randomUUID(), tenant.getId(), true);
+        assignment.setAssignedEmployee(employee); assignment.setState(AssignmentState.PLANNED);
+        var dao = new app.dao.AssignmentDAO(emf); dao.create(assignment);
+        var inbox = new app.services.entityServices.ShiftNotificationService(emf);
+        assertTrue(inbox.list(tenant.getId(), employee.getId()).items().get(0).getMessage().contains("now responsible"));
+        var sent = new java.util.ArrayList<Long>();
+        try (var job = new app.services.push.PushDeliveryJob(emf, (sub, n) -> { sent.add(sub.getId()); return 201; })) {
+            job.deliverPending(); job.deliverPending(); assertEquals(2, sent.size());
+            assignment = dao.getById(assignment.getId()); dao.update(assignment); job.deliverPending(); assertEquals(2, sent.size());
+            assignment = dao.getById(assignment.getId()); assignment.setNotes("Edited notes"); dao.update(assignment);
+            job.deliverPending(); assertEquals(4, sent.size());
+            try (var em = emf.createEntityManager()) {
+                em.getTransaction().begin();
+                ShiftNotificationService.record(em, em.find(Assignment.class, assignment.getId()), employee.getId(), "Rolled back");
+                em.getTransaction().rollback();
+            }
+            job.deliverPending(); assertEquals(4, sent.size());
+            User replacement = notificationUser(tenant.getId()); var replacementDevice = pushInput();
+            subscriptions.save(replacementDevice, tenant.getId(), replacement.getId());
+            var service = new app.services.entityServices.AssignmentService(emf);
+            service.setResponsible(assignment.getId(), replacement.getId(), tenant.getId());
+            job.deliverPending(); assertEquals(7, sent.size());
+            assertTrue(inbox.list(tenant.getId(), replacement.getId()).items().get(0).getMessage().startsWith("You are now responsible"));
+            service.setResponsible(assignment.getId(), replacement.getId(), tenant.getId());
+            job.deliverPending(); assertEquals(7, sent.size());
+            subscriptions.remove(replacementDevice.endpoint(), tenant.getId(), replacement.getId());
+        }
+        subscriptions.remove(first.endpoint(), tenant.getId(), employee.getId()); subscriptions.remove(second.endpoint(), tenant.getId(), employee.getId());
+    }
+
+    @Test
+    void pushDeliveryRetriesTransientFailuresAndRemovesExpiredDevices() throws Exception {
+        Tenant tenant = createTenant(); User employee = notificationUser(tenant.getId());
+        var input = pushInput(); var subscriptions = new app.services.push.PushSubscriptions(emf);
+        subscriptions.save(input, tenant.getId(), employee.getId());
+        long id = assignmentFor(tenant.getId(), employee.getId());
+        var dao = new app.dao.AssignmentDAO(emf); var assignment = dao.getById(id); assignment.setNotes("Updated"); dao.update(assignment);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        try (var failing = new app.services.push.PushDeliveryJob(emf, (sub, n) -> { calls.incrementAndGet(); return 503; })) {
+            failing.deliverPending(); failing.deliverPending(); assertEquals(1, calls.get());
+        }
+        try (var em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            var d = em.createQuery("from PushDelivery where notification.userId = :id", app.entities.PushDelivery.class).setParameter("id", employee.getId()).getSingleResult();
+            assertEquals(1, d.getAttempts()); assertEquals(null, d.getCompletedAt());
+            d.setNextAttemptAt(java.time.Instant.now().minusSeconds(1)); em.getTransaction().commit();
+        }
+        try (var expired = new app.services.push.PushDeliveryJob(emf, (sub, n) -> 410)) { expired.deliverPending(); }
+        try (var em = emf.createEntityManager()) {
+            assertEquals(0L, em.createQuery("select count(s) from BrowserPushSubscription s where userId = :id", Long.class).setParameter("id", employee.getId()).getSingleResult());
+            assertEquals(0L, em.createQuery("select count(d) from PushDelivery d where notification.userId = :id", Long.class).setParameter("id", employee.getId()).getSingleResult());
+        }
     }
 
     private static User notificationUser(Long tenantId) {
