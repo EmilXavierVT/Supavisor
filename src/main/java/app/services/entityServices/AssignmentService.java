@@ -59,6 +59,7 @@ public class AssignmentService {
     private final UserDAO userDAO;
     private final ProductDAO productDAO;
     private final VenueService venueService;
+    private final app.services.address.AddressVerification addresses;
     private final AssignmentMapper mapper = new AssignmentMapper();
     private final Clock clock;
 
@@ -67,9 +68,18 @@ public class AssignmentService {
     }
 
     AssignmentService(EntityManagerFactory emf, Clock clock) {
+        this(emf, clock, app.services.address.AddressRegistry.fromEnvironment());
+    }
+
+    public AssignmentService(EntityManagerFactory emf, app.services.address.AddressRegistry registry) {
+        this(emf, Clock.systemUTC(), registry);
+    }
+
+    private AssignmentService(EntityManagerFactory emf, Clock clock, app.services.address.AddressRegistry registry) {
         if (emf == null) throw new IllegalArgumentException("EntityManagerFactory cannot be null");
         this.dao = new AssignmentDAO(emf);
-        this.venueService = new VenueService(emf);
+        this.venueService = new VenueService(emf, registry);
+        this.addresses = new app.services.address.AddressVerification(registry);
         this.historyDAO = new AssignmentHistoryDAO(emf);
         this.delegationDAO = new AssignmentDelegationDAO(emf);
         this.userDAO = new UserDAO(emf);
@@ -505,8 +515,12 @@ public class AssignmentService {
         var venue = dto.getVenueId() == null ? null : venueService.find(dto.getVenueId(), tenantId);
         if (venue != null && !venue.isActive() && (assignment.getVenue() == null || !venue.getId().equals(assignment.getVenue().getId())))
             throw new ApiException(400, "Select an active venue");
+        var verified = venue == null
+                ? addresses.resolve(dto.getAddressId(), address, assignment.getAddressId(), assignment.getAddress())
+                : new app.services.address.AddressVerification.Address(venue.getAddressId(), venue.getAddress());
         assignment.setVenue(venue);
-        assignment.setAddress(venue == null ? address : venue.getAddress());
+        assignment.setAddress(verified.label());
+        assignment.setAddressId(verified.id());
         assignment.setNotes(notes);
         assignment.setEstimatedMinutes(estimatedMinutes);
         assignment.setCost(cost);

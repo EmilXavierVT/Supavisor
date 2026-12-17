@@ -7,8 +7,13 @@ import java.util.List;
 
 public class VenueService {
     private final EntityManagerFactory emf;
-    public VenueService(EntityManagerFactory emf) { this.emf = emf; }
-    public record Input(String name, String address, String notes, Boolean active) {}
+    private final app.services.address.AddressVerification addresses;
+    public VenueService(EntityManagerFactory emf) { this(emf, app.services.address.AddressRegistry.fromEnvironment()); }
+    public VenueService(EntityManagerFactory emf, app.services.address.AddressRegistry registry) {
+        this.emf = emf;
+        this.addresses = new app.services.address.AddressVerification(registry);
+    }
+    public record Input(String name, String address, String notes, Boolean active, String addressId) {}
 
     public List<Venue> list(Long tenantId) {
         try (var em = emf.createEntityManager()) {
@@ -27,6 +32,8 @@ public class VenueService {
     public Venue save(Long id, Input input, Long tenantId) {
         String name = required(input.name(), "Name", 255);
         String address = required(input.address(), "Address", 255);
+        Venue previous = id == null ? null : find(id, tenantId);
+        var verified = addresses.resolve(input.addressId(), address, previous == null ? null : previous.getAddressId(), previous == null ? null : previous.getAddress());
         String notes = input.notes() == null ? null : input.notes().trim();
         if (notes != null && notes.length() > 1000) throw new ApiException(400, "Notes must be at most 1000 characters");
         try (var em = emf.createEntityManager()) {
@@ -37,7 +44,7 @@ public class VenueService {
                         .setParameter("tenant", tenantId).setParameter("name", name.toLowerCase(java.util.Locale.ROOT))
                         .getResultStream().anyMatch(v -> !v.getId().equals(id));
                 if (duplicate) throw new ApiException(409, "A venue with this name already exists");
-                venue.setTenantId(tenantId); venue.setName(name); venue.setAddress(address); venue.setNotes(notes);
+                venue.setTenantId(tenantId); venue.setName(name); venue.setAddress(verified.label()); venue.setAddressId(verified.id()); venue.setNotes(notes);
                 if (input.active() != null) venue.setActive(input.active());
                 if (id == null) em.persist(venue);
                 em.getTransaction().commit();

@@ -32,6 +32,7 @@ public class AssignmentDTO {
     private Boolean isFlagged;
     private Integer missingEmployeeCount;
     private String address;
+    private String addressId;
     private Long venueId;
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     private String venueName;

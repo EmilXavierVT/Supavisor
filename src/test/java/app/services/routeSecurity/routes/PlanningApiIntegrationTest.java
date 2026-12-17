@@ -1,6 +1,7 @@
 package app.services.routeSecurity.routes;
 
 import app.config.ApplicationConfig;
+import app.support.AddressRegistryStub;
 import app.config.TestEntityManagerFactory;
 import app.dao.UserDAO;
 import app.entities.Assignment;
@@ -30,6 +31,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Testcontainers
 class PlanningApiIntegrationTest {
@@ -174,6 +176,32 @@ class PlanningApiIntegrationTest {
              var statement = connection.createStatement()) {
             statement.execute(sql);
             statement.execute(sql);
+            String addresses = java.nio.file.Files.readString(java.nio.file.Path.of("db/2026-12-17_verified_addresses.sql"));
+            statement.execute(addresses);
+            statement.execute(addresses);
+        }
+    }
+
+    @Test
+    void verifiedVenueAndAssignmentPersistCanonicalAddressAndId() {
+        Tenant tenant = createTenant();
+        try (var registry = new app.support.AddressRegistryStub()) {
+            var venues = new app.services.entityServices.VenueService(emf, registry.client());
+            var venue = venues.save(null, new app.services.entityServices.VenueService.Input("Verified hall", "Untrusted text", null, true, AddressRegistryStub.ID), tenant.getId());
+            assertEquals(AddressRegistryStub.LABEL, venues.find(venue.getId(), tenant.getId()).getAddress());
+            assertEquals(AddressRegistryStub.ID, venues.find(venue.getId(), tenant.getId()).getAddressId());
+            var assignments = new app.services.entityServices.AssignmentService(emf, registry.client());
+            var dto = new app.dto.AssignmentDTO(); dto.setName("Verified assignment"); dto.setVenueId(venue.getId());
+            var created = assignments.create(dto, tenant.getId());
+            assertEquals(AddressRegistryStub.ID, created.getAddressId());
+            assertEquals(AddressRegistryStub.LABEL, created.getAddress());
+            dto.setName("Direct verified assignment"); dto.setVenueId(null); dto.setAddress("Untrusted text"); dto.setAddressId(AddressRegistryStub.ID);
+            var direct = assignments.create(dto, tenant.getId());
+            assertEquals(AddressRegistryStub.LABEL, direct.getAddress());
+            registry.respondWith(503, "down");
+            dto.setName("Failed verification");
+            assertThrows(app.exceptions.ApiException.class, () -> assignments.create(dto, tenant.getId()));
+            assertEquals(2, assignments.getAll(tenant.getId(), false).size());
         }
     }
 

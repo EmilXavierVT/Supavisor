@@ -16,6 +16,9 @@ public class Venue {
     private String name;
     @Column(nullable = false)
     private String address;
+
+    @Column(name = "address_id", length = 36)
+    private String addressId;
     @Column(length = 1000)
     private String notes;
     @Column(nullable = false)

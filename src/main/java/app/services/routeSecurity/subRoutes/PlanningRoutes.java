@@ -16,6 +16,14 @@ public class PlanningRoutes {
     public PlanningRoutes(EntityManagerFactory emf) { venues = new VenueService(emf); requests = new StaffRequestService(emf); }
     public EndpointGroup getRoutes() {
         return () -> {
+            var registry = app.services.address.AddressRegistry.fromEnvironment();
+            path("/address", () -> {
+                get("/search", ctx -> ctx.json(registry.search(ctx.queryParam("q"))), Role.ADMIN, Role.USER, Role.EMPLOYEE);
+                get("/{id}", ctx -> {
+                    String id = ctx.pathParam("id");
+                    ctx.json(new app.services.address.AddressVerification.Address(id, registry.verifyId(id)));
+                }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
+            });
             path("/venue", () -> {
                 get("/all", ctx -> ctx.json(venues.list(caller(ctx).getTenantId())), Role.ADMIN, Role.USER, Role.EMPLOYEE);
                 post("/", ctx -> ctx.status(201).json(venues.save(null, ctx.bodyValidator(VenueService.Input.class).get(), caller(ctx).getTenantId())), Role.ADMIN);
