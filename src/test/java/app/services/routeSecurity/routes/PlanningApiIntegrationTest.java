@@ -179,6 +179,8 @@ class PlanningApiIntegrationTest {
             String addresses = java.nio.file.Files.readString(java.nio.file.Path.of("db/2026-12-17_verified_addresses.sql"));
             statement.execute(addresses);
             statement.execute(addresses);
+            String notifications = java.nio.file.Files.readString(java.nio.file.Path.of("db/2026-12-17_shift_notifications.sql"));
+            statement.execute(notifications); statement.execute(notifications);
         }
     }
 
@@ -203,6 +205,72 @@ class PlanningApiIntegrationTest {
             assertThrows(app.exceptions.ApiException.class, () -> assignments.create(dto, tenant.getId()));
             assertEquals(2, assignments.getAll(tenant.getId(), false).size());
         }
+    }
+
+    @Test
+    void shiftEditsNotifyResponsibleAndDelegatesOnceButNotUnrelatedUsers() throws Exception {
+        Tenant tenant = createTenant();
+        User responsible = notificationUser(tenant.getId());
+        User delegate = notificationUser(tenant.getId());
+        User unrelated = notificationUser(tenant.getId());
+        long assignmentId = assignmentFor(tenant.getId(), responsible.getId());
+        var delegation = new app.services.entityServices.AssignmentDelegationService(emf);
+        delegation.delegate(assignmentId, delegate.getId(), tenant.getId(), responsible.getId(), "test");
+        var inbox = new app.services.entityServices.ShiftNotificationService(emf);
+        assertEquals(1, inbox.list(tenant.getId(), delegate.getId()).unreadCount());
+        String admin = tokenFor("ADMIN", tenant.getId());
+        var original = json(send("GET", "/api/assignment/" + assignmentId, admin, null));
+        String update = "{\"name\":\"Changed shift\",\"version\":" + original.get("version") + ",\"assignedEmployeeId\":" + responsible.getId() + ",\"startTime\":\"2027-02-01T10:00:00\",\"estimatedMinutes\":120,\"notes\":\"Bring uniform\"}";
+        var changed = send("PUT", "/api/assignment/" + assignmentId, admin, update);
+        assertEquals(200, changed.statusCode(), changed.body());
+        assertEquals(1, inbox.list(tenant.getId(), responsible.getId()).unreadCount());
+        assertEquals(2, inbox.list(tenant.getId(), delegate.getId()).unreadCount());
+        assertEquals(0, inbox.list(tenant.getId(), unrelated.getId()).unreadCount());
+        String message = inbox.list(tenant.getId(), responsible.getId()).items().get(0).getMessage();
+        assertTrue(message.contains("time")); assertTrue(message.contains("notes"));
+        var repeated = send("PUT", "/api/assignment/" + assignmentId, admin, changed.body());
+        assertEquals(200, repeated.statusCode(), repeated.body());
+        assertEquals(1, inbox.list(tenant.getId(), responsible.getId()).unreadCount());
+        assertEquals(409, send("PUT", "/api/assignment/" + assignmentId, admin, update).statusCode());
+        assertEquals(1, inbox.list(tenant.getId(), responsible.getId()).unreadCount());
+        var reassigned = send("PUT", "/api/assignment/" + assignmentId + "/responsible", admin, "{\"assignedEmployeeId\":" + unrelated.getId() + "}");
+        assertEquals(200, reassigned.statusCode(), reassigned.body());
+        assertEquals(2, inbox.list(tenant.getId(), responsible.getId()).unreadCount());
+        assertEquals(3, inbox.list(tenant.getId(), delegate.getId()).unreadCount());
+        assertEquals(1, inbox.list(tenant.getId(), unrelated.getId()).unreadCount());
+    }
+
+    @Test
+    void inboxReadStatusIsPrivatePersistentAndDoesNotSwallowNewArrivals() throws Exception {
+        Tenant tenant = createTenant();
+        User employee = notificationUser(tenant.getId());
+        User colleague = notificationUser(tenant.getId());
+        long id = assignmentFor(tenant.getId(), employee.getId());
+        var service = new app.services.entityServices.AssignmentService(emf);
+        var dto = service.getById(id, tenant.getId(), false); dto.setNotes("First update"); service.update(id, dto, tenant.getId());
+        String token = notificationToken(employee);
+        var inbox = json(send("GET", "/api/notification/", token, null));
+        assertEquals(1, inbox.get("unreadCount").asInt());
+        long notificationId = inbox.get("items").get(0).get("id").asLong();
+        assertEquals(0, json(send("GET", "/api/notification/", notificationToken(colleague), null)).get("unreadCount").asInt());
+        assertEquals(404, send("PUT", "/api/notification/" + notificationId + "/read", notificationToken(colleague), null).statusCode());
+        assertEquals(404, send("PUT", "/api/notification/" + notificationId + "/read", tokenFor("ADMIN", createTenant().getId()), null).statusCode());
+        dto = service.getById(id, tenant.getId(), false); dto.setNotes("Second update"); service.update(id, dto, tenant.getId());
+        assertEquals(204, send("PUT", "/api/notification/read-all", token, "{\"throughId\":" + notificationId + "}").statusCode());
+        var after = json(send("GET", "/api/notification/", token, null));
+        assertEquals(1, after.get("unreadCount").asInt());
+        assertFalse(after.get("items").get(1).get("readAt").isNull());
+        long newest = after.get("items").get(0).get("id").asLong();
+        assertEquals(204, send("PUT", "/api/notification/" + newest + "/read", token, null).statusCode());
+        assertEquals(204, send("PUT", "/api/notification/" + newest + "/read", token, null).statusCode());
+        assertEquals(0, json(send("GET", "/api/notification/", token, null)).get("unreadCount").asInt());
+    }
+
+    private static User notificationUser(Long tenantId) {
+        return userDAO.create(new User(null, UUID.randomUUID() + "@example.com", PASSWORD, null, tenantId, true, Set.of("USER")));
+    }
+    private static String notificationToken(User user) throws Exception {
+        return json(send("POST", "/api/auth/login", null, "{\"email\":\"" + user.getEmail() + "\",\"password\":\"" + PASSWORD + "\"}")).get("token").asText();
     }
 
     private static long assignmentFor(Long tenantId, Long employeeId) {

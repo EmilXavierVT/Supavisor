@@ -13,9 +13,22 @@ import static io.javalin.apibuilder.ApiBuilder.*;
 public class PlanningRoutes {
     private final VenueService venues;
     private final StaffRequestService requests;
-    public PlanningRoutes(EntityManagerFactory emf) { venues = new VenueService(emf); requests = new StaffRequestService(emf); }
+    private final app.services.entityServices.ShiftNotificationService notifications;
+    public PlanningRoutes(EntityManagerFactory emf) { venues = new VenueService(emf); requests = new StaffRequestService(emf); notifications = new app.services.entityServices.ShiftNotificationService(emf); }
     public EndpointGroup getRoutes() {
         return () -> {
+            path("/notification", () -> {
+                get("/", ctx -> { var user = caller(ctx); ctx.json(notifications.list(user.getTenantId(), user.getId())); }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
+                put("/read-all", ctx -> {
+                    var user = caller(ctx);
+                    var body = ctx.bodyValidator(app.services.entityServices.ShiftNotificationService.ReadAll.class).get();
+                    notifications.markRead(null, body.throughId(), user.getTenantId(), user.getId()); ctx.status(204);
+                }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
+                put("/{id}/read", ctx -> {
+                    var user = caller(ctx);
+                    notifications.markRead(ctx.pathParamAsClass("id", Long.class).get(), null, user.getTenantId(), user.getId()); ctx.status(204);
+                }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
+            });
             var registry = app.services.address.AddressRegistry.fromEnvironment();
             path("/address", () -> {
                 get("/search", ctx -> ctx.json(registry.search(ctx.queryParam("q"))), Role.ADMIN, Role.USER, Role.EMPLOYEE);

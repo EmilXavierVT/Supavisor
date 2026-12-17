@@ -92,7 +92,9 @@ public class AssignmentDAO {
         try (EntityManager em = emf.createEntityManager()) {
             EntityTransaction tx = em.getTransaction();
             tx.begin();
+            var before = app.services.entityServices.ShiftNotificationService.snapshot(em.find(Assignment.class, assignment.getId()));
             Assignment updated = em.merge(assignment);
+            app.services.entityServices.ShiftNotificationService.recordUpdate(em, before, updated);
             Hibernate.initialize(updated.getAssignedEmployee());
             if (stateHistory != null) {
                 em.persist(stateHistory);

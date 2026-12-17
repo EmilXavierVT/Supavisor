@@ -80,6 +80,7 @@ public class AssignmentDelegationDAO {
                         .delegatedAt(delegatedAt)
                         .build();
                 em.persist(delegation);
+                app.services.entityServices.ShiftNotificationService.record(em, delegation.getAssignment(), employeeId, "You have been assigned to this shift.");
                 if (history != null) {
                     em.persist(history);
                 }
@@ -110,6 +111,11 @@ public class AssignmentDelegationDAO {
                         .setParameter("assignmentId", assignmentId)
                         .setParameter("employeeId", employeeId)
                         .executeUpdate();
+                if (removed > 0) {
+                    Assignment assignment = em.find(Assignment.class, assignmentId);
+                    if (!java.util.Objects.equals(assignment.getAssignedEmployeeId(), employeeId))
+                        app.services.entityServices.ShiftNotificationService.record(em, assignment, employeeId, "You have been removed from this shift.");
+                }
                 if (removed == 0) {
                     tx.rollback();
                     return false;
