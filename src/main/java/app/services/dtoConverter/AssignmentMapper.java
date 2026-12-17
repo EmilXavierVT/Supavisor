@@ -24,6 +24,8 @@ public class AssignmentMapper {
         );
         dto.setVersion(entity.getVersion());
         dto.setAddress(entity.getAddress());
+        dto.setVenueId(entity.getVenue() == null ? null : entity.getVenue().getId());
+        dto.setVenueName(entity.getVenue() == null ? null : entity.getVenue().getName());
         dto.setIsFlagged(entity.isFlagged());
         dto.setMissingEmployeeCount(entity.getMissingEmployeeCount());
         dto.setNotes(entity.getNotes());

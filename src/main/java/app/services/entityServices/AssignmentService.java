@@ -58,6 +58,7 @@ public class AssignmentService {
     private final AssignmentDelegationDAO delegationDAO;
     private final UserDAO userDAO;
     private final ProductDAO productDAO;
+    private final VenueService venueService;
     private final AssignmentMapper mapper = new AssignmentMapper();
     private final Clock clock;
 
@@ -68,6 +69,7 @@ public class AssignmentService {
     AssignmentService(EntityManagerFactory emf, Clock clock) {
         if (emf == null) throw new IllegalArgumentException("EntityManagerFactory cannot be null");
         this.dao = new AssignmentDAO(emf);
+        this.venueService = new VenueService(emf);
         this.historyDAO = new AssignmentHistoryDAO(emf);
         this.delegationDAO = new AssignmentDelegationDAO(emf);
         this.userDAO = new UserDAO(emf);
@@ -96,13 +98,21 @@ public class AssignmentService {
         }
         String category = caller.getPrimaryCategory();
         LinkedHashMap<Long, Assignment> visible = new LinkedHashMap<>();
+        dao.getResponsibleForEmployee(tenantId, callerId, activeOnly)
+                .forEach(assignment -> visible.put(assignment.getId(), assignment));
         dao.getVisibleForCategory(tenantId, category, activeOnly)
                 .forEach(assignment -> visible.put(assignment.getId(), assignment));
-        dao.getDelegatedToEmployee(tenantId, callerId, activeOnly)
-                .forEach(assignment -> visible.putIfAbsent(assignment.getId(), assignment));
+        List<Assignment> delegated = dao.getDelegatedToEmployee(tenantId, callerId, activeOnly);
+        java.util.Set<Long> delegatedIds = delegated.stream().map(Assignment::getId).collect(Collectors.toSet());
+        delegated.forEach(assignment -> visible.putIfAbsent(assignment.getId(), assignment));
         return visible.values().stream()
                 .sorted(SCHEDULE_ORDER)
-                .map(this::toCategoryScheduleDto)
+                .map(assignment -> {
+                    AssignmentDTO dto = toCategoryScheduleDto(assignment);
+                    dto.setAssignedToCurrentUser(Objects.equals(assignment.getAssignedEmployeeId(), callerId)
+                            || delegatedIds.contains(assignment.getId()));
+                    return dto;
+                })
                 .toList();
     }
 
@@ -492,7 +502,11 @@ public class AssignmentService {
         List<Long> productIds = validProductIds(dto.getProductIds(), tenantId);
         List<AssignmentResourceRequirement> resources = validResourceRequirements(dto.getResourceRequirements(), tenantId);
 
-        assignment.setAddress(address);
+        var venue = dto.getVenueId() == null ? null : venueService.find(dto.getVenueId(), tenantId);
+        if (venue != null && !venue.isActive() && (assignment.getVenue() == null || !venue.getId().equals(assignment.getVenue().getId())))
+            throw new ApiException(400, "Select an active venue");
+        assignment.setVenue(venue);
+        assignment.setAddress(venue == null ? address : venue.getAddress());
         assignment.setNotes(notes);
         assignment.setEstimatedMinutes(estimatedMinutes);
         assignment.setCost(cost);

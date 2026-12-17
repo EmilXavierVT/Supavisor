@@ -23,6 +23,7 @@ public class RoutePackage {
             new SystemRoutes().getRoutes().addEndpoints();
             new AuthRoutes(emf).getRoutes().addEndpoints();
             new UserRoutes(emf).getRoutes().addEndpoints();
+            new PlanningRoutes(emf).getRoutes().addEndpoints();
             new TenantRoutes(emf).getRoutes().addEndpoints();
             new RoleRoutes(emf).getRoutes().addEndpoints();
             new QualificationRoutes(emf).getRoutes().addEndpoints();

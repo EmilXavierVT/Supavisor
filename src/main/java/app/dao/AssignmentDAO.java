@@ -163,6 +163,14 @@ public class AssignmentDAO {
         }
     }
 
+    public List<Assignment> getResponsibleForEmployee(Long tenantId, Long employeeId, boolean activeOnly) {
+        try (EntityManager em = emf.createEntityManager()) {
+            return em.createQuery("SELECT a FROM Assignment a JOIN FETCH a.assignedEmployee WHERE a.tenantId = :tenant AND a.assignedEmployee.id = :employee"
+                    + (activeOnly ? " AND a.isActive = true" : ""), Assignment.class)
+                    .setParameter("tenant", tenantId).setParameter("employee", employeeId).getResultList();
+        }
+    }
+
     public List<Assignment> getVisibleForCategory(Long tenantId, String primaryCategory, boolean activeOnly) {
         if (tenantId == null || primaryCategory == null || primaryCategory.isBlank()) {
             return List.of();

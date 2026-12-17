@@ -54,6 +54,10 @@ public class Assignment {
 
     private String address;
 
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "venue_id")
+    private Venue venue;
+
     @Column(length = 1000)
     private String notes;
 
