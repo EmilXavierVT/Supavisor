@@ -55,11 +55,22 @@ public class ShiftNotificationService {
     }
     public Inbox list(Long tenantId, Long userId) {
         try (var em = emf.createEntityManager()) {
-            var items = em.createQuery("from ShiftNotification n where n.tenantId = :tenant and n.userId = :user order by n.id desc", ShiftNotification.class)
+            var items = em.createQuery("from ShiftNotification n where n.tenantId = :tenant and n.userId = :user and n.clearedAt is null order by n.id desc", ShiftNotification.class)
                     .setParameter("tenant", tenantId).setParameter("user", userId).setMaxResults(100).getResultList();
-            long unread = em.createQuery("select count(n) from ShiftNotification n where n.tenantId = :tenant and n.userId = :user and n.readAt is null", Long.class)
+            long unread = em.createQuery("select count(n) from ShiftNotification n where n.tenantId = :tenant and n.userId = :user and n.clearedAt is null and n.readAt is null", Long.class)
                     .setParameter("tenant", tenantId).setParameter("user", userId).getSingleResult();
             return new Inbox(items, unread);
+        }
+    }
+    public void clear(Long throughId, Long tenantId, Long userId) {
+        if (throughId == null || throughId < 1) throw new ApiException(400, "throughId is required");
+        try (var em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                em.createQuery("update ShiftNotification n set n.clearedAt = :now where n.tenantId = :tenant and n.userId = :user and n.clearedAt is null and n.id <= :id")
+                        .setParameter("now", Instant.now()).setParameter("tenant", tenantId).setParameter("user", userId).setParameter("id", throughId).executeUpdate();
+                em.getTransaction().commit();
+            } catch (RuntimeException e) { if (em.getTransaction().isActive()) em.getTransaction().rollback(); throw e; }
         }
     }
     public void markRead(Long id, Long throughId, Long tenantId, Long userId) {
@@ -71,7 +82,7 @@ public class ShiftNotificationService {
                     var n = em.find(ShiftNotification.class, id);
                     if (n == null || !tenantId.equals(n.getTenantId()) || !userId.equals(n.getUserId())) throw new ApiException(404, "Notification not found");
                 }
-                em.createQuery("update ShiftNotification n set n.readAt = :now where n.tenantId = :tenant and n.userId = :user and n.readAt is null and n.id " + (id == null ? "<= :id" : "= :id"))
+                em.createQuery("update ShiftNotification n set n.readAt = :now where n.tenantId = :tenant and n.userId = :user and n.clearedAt is null and n.readAt is null and n.id " + (id == null ? "<= :id" : "= :id"))
                         .setParameter("now", Instant.now()).setParameter("tenant", tenantId).setParameter("user", userId).setParameter("id", id == null ? throughId : id).executeUpdate();
                 em.getTransaction().commit();
             } catch (RuntimeException e) { if (em.getTransaction().isActive()) em.getTransaction().rollback(); throw e; }

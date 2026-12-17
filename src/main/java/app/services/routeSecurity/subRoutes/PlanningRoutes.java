@@ -34,6 +34,11 @@ public class PlanningRoutes {
             });
             path("/notification", () -> {
                 get("/", ctx -> { var user = caller(ctx); ctx.json(notifications.list(user.getTenantId(), user.getId())); }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
+                put("/clear-all", ctx -> {
+                    var user = caller(ctx);
+                    var body = ctx.bodyValidator(app.services.entityServices.ShiftNotificationService.ReadAll.class).get();
+                    notifications.clear(body.throughId(), user.getTenantId(), user.getId()); ctx.status(204);
+                }, Role.ADMIN, Role.USER, Role.EMPLOYEE);
                 put("/read-all", ctx -> {
                     var user = caller(ctx);
                     var body = ctx.bodyValidator(app.services.entityServices.ShiftNotificationService.ReadAll.class).get();

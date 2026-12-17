@@ -15,4 +15,5 @@ public class ShiftNotification {
     @Column(nullable = false, length = 1000) private String message;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
     @Column(name = "read_at") private Instant readAt;
+    @Column(name = "cleared_at") private Instant clearedAt;
 }

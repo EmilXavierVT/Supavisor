@@ -34,7 +34,7 @@ public final class PushDeliveryJob implements AutoCloseable {
                 if (d == null || d.getCompletedAt() != null || d.getNextAttemptAt().isAfter(now)) { em.getTransaction().commit(); return; }
                 var sub = d.getSubscription(); var n = d.getNotification();
                 User user = em.find(User.class, sub.getUserId());
-                if (user == null || !user.getIsActive() || !sub.getTenantId().equals(user.getTenantId())
+                if (n.getClearedAt() != null || user == null || !user.getIsActive() || !sub.getTenantId().equals(user.getTenantId())
                         || !sub.getUserId().equals(n.getUserId()) || !sub.getTenantId().equals(n.getTenantId())
                         || n.getCreatedAt().isBefore(now.minusSeconds(86400))) {
                     d.setCompletedAt(now); em.getTransaction().commit(); return;

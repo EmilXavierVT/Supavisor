@@ -185,6 +185,8 @@ class PlanningApiIntegrationTest {
             statement.execute(notifications); statement.execute(notifications);
             String push = java.nio.file.Files.readString(java.nio.file.Path.of("db/2026-12-17_web_push.sql"));
             statement.execute(push); statement.execute(push);
+            String clear = java.nio.file.Files.readString(java.nio.file.Path.of("db/2026-12-17_clear_notifications.sql"));
+            statement.execute(clear); statement.execute(clear);
         }
     }
 
@@ -271,6 +273,40 @@ class PlanningApiIntegrationTest {
         assertEquals(0, json(send("GET", "/api/notification/", token, null)).get("unreadCount").asInt());
     }
 
+
+    @Test
+    void clearingInboxIsPrivatePersistentAndPreservesConcurrentArrivals() throws Exception {
+        Tenant tenant = createTenant(); User employee = notificationUser(tenant.getId());
+        String token = notificationToken(employee);
+        var subscriptions = new app.services.push.PushSubscriptions(emf);
+        var device = pushInput(); subscriptions.save(device, tenant.getId(), employee.getId());
+        long id = assignmentFor(tenant.getId(), employee.getId());
+        var dao = new app.dao.AssignmentDAO(emf);
+        var assignment = dao.getById(id); assignment.setNotes("First"); dao.update(assignment);
+        var inbox = new ShiftNotificationService(emf);
+        long first = inbox.list(tenant.getId(), employee.getId()).items().get(0).getId();
+        String clearFirst = "{\"throughId\":" + first + "}";
+        assertEquals(401, send("PUT", "/api/notification/clear-all", null, clearFirst).statusCode());
+        assertEquals(400, send("PUT", "/api/notification/clear-all", token, "{}").statusCode());
+        assertEquals(204, send("PUT", "/api/notification/clear-all", tokenFor("USER", tenant.getId()), clearFirst).statusCode());
+        assertEquals(204, send("PUT", "/api/notification/clear-all", tokenFor("USER", createTenant().getId()), clearFirst).statusCode());
+        assertEquals(1, inbox.list(tenant.getId(), employee.getId()).unreadCount());
+        assignment = dao.getById(id); assignment.setNotes("New arrival"); dao.update(assignment);
+        assertEquals(204, send("PUT", "/api/notification/clear-all", token, clearFirst).statusCode());
+        var after = inbox.list(tenant.getId(), employee.getId());
+        assertEquals(1, after.items().size()); assertEquals(1, after.unreadCount());
+        assertTrue(after.items().get(0).getId() > first);
+        var sent = new java.util.ArrayList<Long>();
+        try (var job = new app.services.push.PushDeliveryJob(emf, (sub, n) -> { sent.add(n.getId()); return 201; })) { job.deliverPending(); }
+        assertEquals(java.util.List.of(after.items().get(0).getId()), sent);
+        inbox.markRead(null, after.items().get(0).getId(), tenant.getId(), employee.getId());
+        String clearRemaining = "{\"throughId\":" + after.items().get(0).getId() + "}";
+        assertEquals(204, send("PUT", "/api/notification/clear-all", token, clearRemaining).statusCode());
+        assertEquals(204, send("PUT", "/api/notification/clear-all", token, clearRemaining).statusCode());
+        var refreshed = json(send("GET", "/api/notification/", token, null));
+        assertEquals(0, refreshed.get("items").size()); assertEquals(0, refreshed.get("unreadCount").asInt());
+        subscriptions.remove(device.endpoint(), tenant.getId(), employee.getId());
+    }
 
     private static app.services.push.PushSubscriptions.Input pushInput() throws Exception {
         WebPushTransport.registerProvider();
